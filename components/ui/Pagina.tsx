@@ -17,7 +17,7 @@ export function Pagina({
   children: ReactNode;
 }) {
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-4 md:p-8">
+    <main className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-4 md:p-8 lg:max-w-[1400px]">
       <header className="flex items-start justify-between gap-3">
         <div className="flex items-start gap-2">
           {volver && (
