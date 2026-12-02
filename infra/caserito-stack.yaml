@@ -1,0 +1,84 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Caserito - persistencia (DynamoDB), assets (S3) y credenciales minimas para la app en Vercel.
+
+# Todos los recursos llevan el prefijo "caserito-" (parametro Prefijo).
+
+Parameters:
+  Prefijo:
+    Type: String
+    Default: caserito
+    AllowedPattern: "[a-z][a-z0-9-]{1,20}"
+
+Resources:
+  Tabla:
+    Type: AWS::DynamoDB::Table
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      TableName: !Sub "${Prefijo}-main"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - { AttributeName: pk, AttributeType: S }
+        - { AttributeName: sk, AttributeType: S }
+      KeySchema:
+        - { AttributeName: pk, KeyType: HASH }
+        - { AttributeName: sk, KeyType: RANGE }
+      TimeToLiveSpecification:
+        AttributeName: ttl
+        Enabled: true
+      PointInTimeRecoverySpecification:
+        PointInTimeRecoveryEnabled: true
+      DeletionProtectionEnabled: true
+      Tags:
+        - { Key: Project, Value: !Ref Prefijo }
+
+  Assets:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketName: !Sub "${Prefijo}-assets-${AWS::AccountId}-${AWS::Region}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      Tags:
+        - { Key: Project, Value: !Ref Prefijo }
+
+  UsuarioApp:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: !Sub "${Prefijo}-app"
+      Tags:
+        - { Key: Project, Value: !Ref Prefijo }
+      Policies:
+        - PolicyName: !Sub "${Prefijo}-app-acceso"
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:PutItem
+                  - dynamodb:UpdateItem
+                  - dynamodb:DeleteItem
+                  - dynamodb:Query
+                Resource: !GetAtt Tabla.Arn
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub "${Assets.Arn}/*"
+
+Outputs:
+  NombreTabla:
+    Value: !Ref Tabla
+  NombreBucket:
+    Value: !Ref Assets
+  NombreUsuario:
+    Value: !Ref UsuarioApp
