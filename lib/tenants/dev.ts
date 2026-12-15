@@ -8,6 +8,8 @@ export type Tenant = {
   id: string;
   nombre: string;
   ruc: string;
+  /** RUC con el que se emite en facturador-api, si difiere del RUC mostrado (p. ej. demo con RUC de pruebas) */
+  rucFacturador?: string;
   /** scrypt$salt$hash, nunca el PIN en claro */
   pinHash: string;
   perfil: Perfil;

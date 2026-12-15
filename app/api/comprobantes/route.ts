@@ -159,7 +159,7 @@ export async function POST(req: Request) {
 
   let r: ComprobanteResponse | ConsultaResponse;
   try {
-    r = await enviarComprobante(tenant.ruc, payload);
+    r = await enviarComprobante(tenant.rucFacturador ?? tenant.ruc, payload);
   } catch (e) {
     if (e instanceof FacturadorError && e.status < 500) {
       // 4xx (p. ej. 422): dato inválido, no se reintenta igual.
@@ -167,7 +167,7 @@ export async function POST(req: Request) {
     }
     // 502 o timeout: no asumir que falló. Consultar; 404 = no llegó, se reenvía el mismo número.
     try {
-      const existente = await consultarComprobante(tenant.ruc, codigoComprobante(tipo, numeracion));
+      const existente = await consultarComprobante(tenant.rucFacturador ?? tenant.ruc, codigoComprobante(tipo, numeracion));
       if (!existente) throw new Error("no llegó");
       r = existente;
     } catch {

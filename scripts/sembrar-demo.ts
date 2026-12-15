@@ -1,6 +1,6 @@
 /**
  * Carga productos de ejemplo de una licorería en un negocio con el módulo de inventario.
- *   npm run demo:sembrar -- --negocio=demo [--reiniciar]
+ *   npm run demo:sembrar -- --negocio=demo [--rubro=licoreria|cafeteria] [--reiniciar]
  * Sin --reiniciar no hace nada si el negocio ya tiene productos.
  * Con --reiniciar borra antes productos, ventas, agregados y actividad del negocio
  * (NO toca el perfil, el PIN ni los correlativos).
@@ -32,6 +32,34 @@ const LICORERIA: Ej[] = [
   ["HIE001", "Hielo en bolsa (por kg)", "Hielo y piqueos", 0.9, 2.5, 20, 60, "kg"],
   ["PIQ001", "Papas Lay's Clásicas 180g", "Hielo y piqueos", 5.5, 8, 6, 15],
 ];
+
+const CAFETERIA: Ej[] = [
+  ["CAF001", "Café americano 12oz", "Cafés", 1.8, 6, 10, 50],
+  ["CAF002", "Café latte 12oz", "Cafés", 2.6, 9, 10, 50],
+  ["CAF003", "Capuchino 12oz", "Cafés", 2.7, 9.5, 10, 40],
+  ["CAF004", "Chocolate caliente 12oz", "Cafés", 2.4, 8.5, 10, 8],
+  ["FRI001", "Frappé de moka 16oz", "Bebidas frías", 4.2, 13, 8, 30],
+  ["FRI002", "Limonada frozen 16oz", "Bebidas frías", 2, 8, 8, 30],
+  ["PAN001", "Pan ciabatta", "Panadería", 1.2, 3.5, 12, 40],
+  ["PAN002", "Croissant de mantequilla", "Panadería", 1.9, 5.5, 12, 9],
+  ["PAN003", "Empanada de pollo", "Panadería", 2.2, 6, 10, 24],
+  ["PAN004", "Keke de zanahoria (porción)", "Panadería", 2.5, 7, 8, 16],
+  ["PAN005", "Pan francés (por kg)", "Panadería", 4.5, 8, 5, 12, "kg"],
+  ["BEB001", "Agua sin gas 625ml", "Bebidas envasadas", 1, 2.5, 24, 60],
+  ["BEB002", "Gaseosa Inca Kola 500ml", "Bebidas envasadas", 1.9, 3.5, 24, 48],
+  ["BEB003", "Jugo de naranja 1L", "Bebidas envasadas", 4.5, 7, 8, 12],
+  ["BEB004", "Chicha morada 500ml", "Bebidas envasadas", 2, 3.8, 12, 5],
+  ["ABA001", "Café molido peruano 250g", "Abarrotes", 14, 22, 4, 3],
+  ["ABA002", "Azúcar rubia (por kg)", "Abarrotes", 3.2, 4.5, 10, 25, "kg"],
+  ["SNK001", "Galletas de vainilla (paquete)", "Snacks", 1.1, 1.8, 20, 40],
+  ["SNK002", "Papas fritas 180g", "Snacks", 5.5, 8, 6, 15],
+  ["SNK003", "Maní salado 100g", "Snacks", 2.2, 3.5, 10, 20],
+];
+
+const RUBROS: Record<string, { items: Ej[]; proveedor: string }> = {
+  licoreria: { items: LICORERIA, proveedor: "Distribuidora La Cava" },
+  cafeteria: { items: CAFETERIA, proveedor: "Distribuidora Riccos" },
+};
 
 /** Borra todo lo que cuelga del negocio salvo perfil, series y límites de login. */
 async function reiniciar(negocio: string) {
@@ -66,14 +94,18 @@ async function main() {
   if (!tenant) throw new Error(`No existe el negocio "${negocio}"`);
   if (!tenant.perfil.modulos.includes("inventario")) throw new Error(`"${negocio}" no tiene el módulo de inventario (usa --plantilla=catalogo)`);
 
+  const rubro = process.argv.find((a) => a.startsWith("--rubro="))?.slice(8) ?? "licoreria";
+  const datosRubro = RUBROS[rubro];
+  if (!datosRubro) throw new Error(`rubro desconocido: ${Object.keys(RUBROS).join(", ")}`);
+
   if (process.argv.includes("--reiniciar")) await reiniciar(negocio);
   else if ((await listarProductos(negocio)).length) return console.log("El negocio ya tiene productos; usa --reiniciar para reemplazarlos.");
 
-  for (const [codigo, nombre, categoria, precioCompra, precioVenta, stockMinimo, stock, unidad] of LICORERIA) {
-    const datos: DatosProducto = { codigo, nombre, categoria, unidad: unidad ?? "unid", precioCompra, precioVenta, stockMinimo, proveedor: "Distribuidora La Cava", activo: true };
+  for (const [codigo, nombre, categoria, precioCompra, precioVenta, stockMinimo, stock, unidad] of datosRubro.items) {
+    const datos: DatosProducto = { codigo, nombre, categoria, unidad: unidad ?? "unid", precioCompra, precioVenta, stockMinimo, proveedor: datosRubro.proveedor, activo: true };
     await crearProducto(negocio, datos, stock);
   }
-  console.log(`${LICORERIA.length} productos de licorería creados en "${negocio}"`);
+  console.log(`${datosRubro.items.length} productos de ${rubro} creados en "${negocio}"`);
 }
 
 main().catch((e) => {
