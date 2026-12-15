@@ -7,11 +7,12 @@ import { Pagina } from "@/components/ui/Pagina";
 export default async function NuevoProductoPage() {
   const tenant = await tenantRequerido();
   if (!tenant.perfil.modulos.includes("inventario")) redirect("/venta");
-  const categorias = [...new Set((await listarProductos(tenant.id)).map((p) => p.categoria))];
+  const todos = await listarProductos(tenant.id);
+  const categorias = [...new Set(todos.map((p) => p.categoria))];
 
   return (
     <Pagina titulo="Nuevo producto" volver="/inventario">
-      <FormProducto categorias={categorias} />
+      <FormProducto categorias={categorias} insumos={todos.filter((p) => p.tipo === "insumo" && p.activo)} />
     </Pagina>
   );
 }

@@ -1,9 +1,9 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import type { Producto } from "@/lib/catalogo/repo";
+import { esPreparado, type Producto } from "@/lib/catalogo/repo";
 import { cantidad as fmtCantidad, r2, soles } from "@/lib/format";
-import { ETIQUETA_METODO, METODOS_PAGO, type MetodoPago } from "@/lib/ventas/tipos";
+import { ETIQUETA_METODO, METODOS_PAGO, pagosDe, restantePago, type EstadoPago, type MetodoPago } from "@/lib/ventas/tipos";
 import { Inicial } from "@/components/inventario/comunes";
 import { IconoBuscar, IconoCerrar, IconoRestar, IconoSumar } from "@/components/ui/Iconos";
 
@@ -56,16 +56,18 @@ export function ProductosStep({
   productos,
   carrito,
   onCarrito,
-  metodo,
-  onMetodo,
+  pago,
+  onPago,
+  yapeVerificado,
   onContinuar,
   onAtras,
 }: {
   productos: Producto[];
   carrito: LineaCarrito[];
   onCarrito: (c: LineaCarrito[]) => void;
-  metodo: MetodoPago;
-  onMetodo: (m: MetodoPago) => void;
+  pago: EstadoPago;
+  onPago: (p: EstadoPago) => void;
+  yapeVerificado: boolean;
   onContinuar: () => void;
   onAtras?: () => void;
 }) {
@@ -75,18 +77,28 @@ export function ProductosStep({
   const [seleccionando, setSeleccionando] = useState(carrito.length === 0);
 
   const categorias = useMemo(
-    () => [...new Set(productos.filter((p) => p.activo && p.categoria).map((p) => p.categoria))].sort((a, b) => a.localeCompare(b)),
+    () => [...new Set(productos.filter((p) => p.activo && p.tipo !== "insumo" && p.categoria).map((p) => p.categoria))].sort((a, b) => a.localeCompare(b)),
     [productos],
   );
   const disponibles = useMemo(() => {
     const t = q.trim().toLowerCase();
     return productos.filter(
-      (p) => p.activo && (!cat || p.categoria === cat) && (!t || p.nombre.toLowerCase().includes(t) || p.codigo.toLowerCase().includes(t)),
+      (p) => p.activo && p.tipo !== "insumo" && (!cat || p.categoria === cat) && (!t || p.nombre.toLowerCase().includes(t) || p.codigo.toLowerCase().includes(t)),
     );
   }, [productos, q, cat]);
 
   const total = totalCarrito(carrito);
-  const valido = carrito.length > 0 && carrito.every((l) => l.cantidad > 0);
+  const restante = restantePago(pago, total);
+  const pagoValido = !pago.combinado || (pagosDe(pago, total).length > 0 && restante === 0);
+  const valido = carrito.length > 0 && carrito.every((l) => l.cantidad > 0) && pagoValido;
+
+  /** Pasa a pago combinado con dos partes: el método actual con el total y uno nuevo vacío */
+  function combinar() {
+    const otro = METODOS_PAGO.find((m) => m !== pago.metodo) ?? "yape";
+    onPago({ ...pago, combinado: true, partes: [{ metodo: pago.metodo, monto: total ? String(total) : "" }, { metodo: otro, monto: "" }] });
+  }
+  const cambiarParte = (i: number, c: Partial<EstadoPago["partes"][number]>) =>
+    onPago({ ...pago, partes: pago.partes.map((x, k) => (k === i ? { ...x, ...c } : x)) });
 
   function agregar(p: Producto) {
     const i = carrito.findIndex((l) => l.productoId === p.id);
@@ -96,7 +108,7 @@ export function ProductosStep({
     } else {
       onCarrito([
         ...carrito,
-        { productoId: p.id, nombre: p.nombre, unidad: p.unidad, precioUnitario: p.precioVenta, stock: p.stock, cantidad: p.unidad === "kg" ? 0.5 : 1 },
+        { productoId: p.id, nombre: p.nombre, unidad: p.unidad, precioUnitario: p.precioVenta, stock: esPreparado(p) ? Number.POSITIVE_INFINITY : p.stock, cantidad: p.unidad === "kg" ? 0.5 : 1 },
       ]);
     }
     setSeleccionando(false);
@@ -148,7 +160,8 @@ export function ProductosStep({
         ) : (
           <ul className="grid gap-2 sm:grid-cols-2 lg:max-h-[calc(100dvh-15rem)] lg:overflow-y-auto lg:pr-1 2xl:grid-cols-3">
             {disponibles.map((p) => {
-              const bajo = p.stock <= p.stockMinimo;
+              const preparado = esPreparado(p);
+              const bajo = !preparado && p.stock <= p.stockMinimo;
               return (
                 <li key={p.id}>
                   <button
@@ -160,7 +173,7 @@ export function ProductosStep({
                     <span className="min-w-0 flex-1">
                       <span className="line-clamp-2 font-medium leading-snug">{p.nombre}</span>
                       <span className={`block text-xs ${bajo ? "font-medium text-red-700" : "text-neutral-500"}`}>
-                        {bajo ? "▲ " : ""}Stock {fmtCantidad(p.stock)} {p.unidad === "kg" ? "kg" : "unid."}
+                        {preparado ? "Preparado" : `${bajo ? "▲ " : ""}Stock ${fmtCantidad(p.stock)} ${p.unidad === "kg" ? "kg" : "unid."}`}
                       </span>
                     </span>
                     <span className="shrink-0 tabular-nums font-semibold">
@@ -233,23 +246,88 @@ export function ProductosStep({
         </div>
 
         <fieldset>
-          <legend className="mb-2 text-sm font-medium text-neutral-700">Pago</legend>
-          <div className="grid grid-cols-4 gap-2">
-            {METODOS_PAGO.map((m) => (
-              <button
-                key={m}
-                type="button"
-                aria-pressed={metodo === m}
-                onClick={() => onMetodo(m)}
-                className={`rounded-xl border px-1 py-2.5 text-sm font-medium ${
-                  metodo === m ? "border-brand bg-brand-soft text-brand" : "border-neutral-300 bg-white text-neutral-700"
-                }`}
+          <legend className="mb-2 flex w-full items-center justify-between text-sm font-medium text-neutral-700">
+            <span>Pago</span>
+            {carrito.length > 0 &&
+              (pago.combinado ? (
+                <button type="button" onClick={() => onPago({ ...pago, combinado: false })} className="text-xs font-medium text-brand underline">
+                  Un solo método
+                </button>
+              ) : (
+                <button type="button" onClick={combinar} className="text-xs font-medium text-brand underline">
+                  Combinar pagos
+                </button>
+              ))}
+          </legend>
+          {!pago.combinado ? (
+            <div className="grid grid-cols-4 gap-2">
+              {METODOS_PAGO.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  aria-pressed={pago.metodo === m}
+                  onClick={() => onPago({ ...pago, metodo: m })}
+                  className={`rounded-xl border px-1 py-2.5 text-sm font-medium ${
+                    pago.metodo === m ? "border-brand bg-brand-soft text-brand" : "border-neutral-300 bg-white text-neutral-700"
+                  }`}
+                >
+                  {ETIQUETA_METODO[m].split(" ")[0]}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2">
+              {pago.partes.map((x, i) => (
+                <div key={i} className="flex items-center gap-2">
+                  <select
+                    aria-label="Método de pago"
+                    value={x.metodo}
+                    onChange={(e) => cambiarParte(i, { metodo: e.target.value as MetodoPago })}
+                    className="h-11 min-w-0 flex-1 rounded-xl border border-neutral-300 bg-white px-2"
+                  >
+                    {METODOS_PAGO.map((m) => (
+                      <option key={m} value={m}>{ETIQUETA_METODO[m]}</option>
+                    ))}
+                  </select>
+                  <input
+                    aria-label="Monto"
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    value={x.monto}
+                    onChange={(e) => cambiarParte(i, { monto: e.target.value.replace(/[^\d.,]/g, "") })}
+                    className="h-11 w-28 rounded-xl border border-neutral-300 bg-white px-3 text-right tabular-nums outline-none focus:border-brand"
+                  />
+                  {pago.partes.length > 2 && (
+                    <button type="button" aria-label="Quitar pago" onClick={() => onPago({ ...pago, partes: pago.partes.filter((_, k) => k !== i) })} className="rounded-lg p-1.5 text-neutral-400 hover:bg-neutral-100">
+                      ✕
+                    </button>
+                  )}
+                </div>
+              ))}
+              {pago.partes.length < 4 && (
+                <button
+                  type="button"
+                  onClick={() => onPago({ ...pago, partes: [...pago.partes, { metodo: "otro", monto: restante > 0 ? String(restante) : "" }] })}
+                  className="self-start text-sm font-medium text-brand"
+                >
+                  + Agregar otro método
+                </button>
+              )}
+              <p
+                role="status"
+                className={`text-sm font-medium ${restante === 0 ? "text-green-700" : restante > 0 ? "text-amber-800" : "text-red-700"}`}
               >
-                {ETIQUETA_METODO[m].split(" ")[0]}
-              </button>
-            ))}
-          </div>
+                {restante === 0 ? "✓ Pagos completos" : restante > 0 ? `Falta asignar ${soles(restante)}` : `Se pasó por ${soles(-restante)}`}
+              </p>
+            </div>
+          )}
         </fieldset>
+
+        {yapeVerificado && (pago.combinado ? pago.partes.some((x) => x.metodo === "yape") : pago.metodo === "yape") && (
+          <p className="rounded-xl bg-sky-50 p-3 text-sm text-sky-900">
+            El Yape se verifica con PayHub: la venta quedará en <strong>Cobros en espera</strong> hasta confirmar el pago, y podrás seguir vendiendo.
+          </p>
+        )}
 
         <button
           type="button"

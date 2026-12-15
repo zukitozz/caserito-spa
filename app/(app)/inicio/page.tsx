@@ -5,7 +5,7 @@ import { listarProductos, stockBajo } from "@/lib/catalogo/repo";
 import { etiquetaDia, hoyLima, saludo, ultimosDias } from "@/lib/fechas";
 import { soles } from "@/lib/format";
 import { resumenPorDia, ventasRecientes } from "@/lib/ventas/repo";
-import { ETIQUETA_METODO } from "@/lib/ventas/tipos";
+import { describirPagos, ETIQUETA_METODO } from "@/lib/ventas/tipos";
 import { GraficoArea } from "@/components/charts/GraficoArea";
 import {
   IconoAlertas,
@@ -152,7 +152,7 @@ export default async function InicioPage() {
                       </p>
                       <p className="text-xs text-neutral-500">
                         {v.fecha.slice(11, 16)}
-                        {v.metodoPago ? ` · ${ETIQUETA_METODO[v.metodoPago]}` : ""}
+                        {v.pagos?.length ? ` · ${describirPagos(v.pagos, false)}` : v.metodoPago ? ` · ${ETIQUETA_METODO[v.metodoPago]}` : ""}
                       </p>
                     </div>
                     <span className="text-sm font-semibold tabular-nums">{soles(v.total)}</span>

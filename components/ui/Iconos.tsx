@@ -113,3 +113,17 @@ export const IconoMenu = (p: P) => (
     <path d="M4 7h16M4 12h16M4 17h10" />
   </Icono>
 );
+
+export const IconoCompras = (p: P) => (
+  <Icono {...p}>
+    <path d="M5 8h14l-1 12H6L5 8Z" />
+    <path d="M9 8a3 3 0 0 1 6 0" />
+  </Icono>
+);
+
+export const IconoTurnos = (p: P) => (
+  <Icono {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3 2" />
+  </Icono>
+);

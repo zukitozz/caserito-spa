@@ -1,5 +1,7 @@
+import Link from "next/link";
 import { tenantRequerido } from "@/lib/auth/session";
 import { BotonSalir } from "@/components/BotonSalir";
+import { IconoAlertas, IconoCompras, IconoTurnos } from "@/components/ui/Iconos";
 import { Pagina } from "@/components/ui/Pagina";
 import { Seccion } from "@/components/ui/Tarjeta";
 
@@ -15,9 +17,28 @@ export default async function MasPage() {
     ["Serie nota de despacho", tenant.series.nota_despacho],
   ];
 
+  const m = tenant.perfil.modulos;
+  const accesos = [
+    ...(m.includes("compras") ? [{ href: "/compras", etiqueta: "Compras", icono: <IconoCompras /> }] : []),
+    ...(m.includes("turnos") ? [{ href: "/turnos", etiqueta: "Turnos y cierre de caja", icono: <IconoTurnos /> }] : []),
+    ...(m.includes("alertas") ? [{ href: "/alertas", etiqueta: "Alertas de stock", icono: <IconoAlertas /> }] : []),
+  ];
+
   return (
     <Pagina titulo="Más">
       <div className="grid max-w-3xl gap-5">
+        {accesos.length > 0 && (
+          <ul className="grid gap-2 md:hidden">
+            {accesos.map((a) => (
+              <li key={a.href}>
+                <Link href={a.href} className="flex items-center gap-3 rounded-2xl border border-neutral-200 bg-white p-4 font-medium">
+                  <span className="grid h-10 w-10 place-items-center rounded-xl bg-brand-soft text-brand">{a.icono}</span>
+                  {a.etiqueta}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
         <Seccion titulo="Tu negocio">
           <dl className="divide-y divide-neutral-100">
             {filas.map(([k, v]) => (

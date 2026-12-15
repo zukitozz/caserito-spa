@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { QRCodeSVG } from "qrcode.react";
 import type { TipoDocumento } from "@/lib/perfiles/schema";
 import type { ItemVenta, Receptor, ResultadoEmision } from "@/lib/venta/types";
-import type { MetodoPago } from "@/lib/ventas/tipos";
+import { describirPagos, type PagoVenta } from "@/lib/ventas/tipos";
 import { cantidad as fmtCantidad, r2, soles } from "@/lib/format";
 import type { NegocioInfo } from "@/components/venta/FlujoVenta";
 
@@ -18,7 +18,8 @@ export function VoucherStep({
   documento,
   receptor,
   items,
-  metodoPago,
+  pagos,
+  esperaId,
   negocio,
   onNuevaVenta,
   onAtras,
@@ -26,7 +27,9 @@ export function VoucherStep({
   documento: TipoDocumento;
   receptor: Receptor | null;
   items: ItemVenta[];
-  metodoPago?: MetodoPago;
+  pagos?: PagoVenta[];
+  /** Venta con cobro Yape ya confirmado: el servidor emite lo que guardó en esa espera */
+  esperaId?: string;
   negocio: NegocioInfo;
   onNuevaVenta: () => void;
   onAtras: () => void;
@@ -47,7 +50,8 @@ export function VoucherStep({
         documento,
         receptor,
         items,
-        metodoPago,
+        pagos,
+        esperaId,
         ...intento.current,
       }),
       signal: AbortSignal.timeout(90_000),
@@ -65,7 +69,11 @@ export function VoucherStep({
     if (emitiendo.current) return;
     emitiendo.current = true;
     solicitar()
-      .then(setResultado)
+      .then((r) => {
+        setResultado(r);
+        // La bandeja de cobros en espera se actualiza sola
+        if (esperaId) window.dispatchEvent(new Event("caserito-esperas"));
+      })
       .catch((e: Error & { definitivo?: boolean }) => {
         setDefinitivo(!!e.definitivo);
         setError(
@@ -140,6 +148,7 @@ export function VoucherStep({
           <span>TOTAL</span>
           <span>S/ {resultado.total.toFixed(2)}</span>
         </div>
+        {pagos && pagos.length > 0 && <p className="text-xs">Pago: {describirPagos(pagos)}</p>}
         {resultado.qr ? (
           <div className="mt-3 flex justify-center">
             <QRCodeSVG value={resultado.qr} size={110} />

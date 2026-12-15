@@ -15,7 +15,11 @@ export default async function EditarProductoPage({ params }: { params: Promise<{
 
   return (
     <Pagina titulo="Editar producto" volver={`/inventario/${id}`}>
-      <FormProducto producto={producto} categorias={[...new Set(productos.map((p) => p.categoria))]} />
+      <FormProducto
+        producto={producto}
+        categorias={[...new Set(productos.map((p) => p.categoria))]}
+        insumos={productos.filter((p) => p.tipo === "insumo" && p.activo && p.id !== id)}
+      />
     </Pagina>
   );
 }

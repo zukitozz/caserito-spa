@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { tenantRequerido } from "@/lib/auth/session";
-import { listarProductos, stockBajo } from "@/lib/catalogo/repo";
+import { costoReceta, esPreparado, listarProductos, stockBajo } from "@/lib/catalogo/repo";
 import { cantidad, soles } from "@/lib/format";
 import { etiquetaUnidad, Inicial } from "@/components/inventario/comunes";
 import { claseBotonAccion, Pagina } from "@/components/ui/Pagina";
@@ -15,16 +15,26 @@ export default async function ProductoPage({ params }: { params: Promise<{ id: s
   const p = (await listarProductos(tenant.id)).find((x) => x.id === id);
   if (!p) notFound();
 
-  const margen = p.precioVenta > 0 ? Math.round(((p.precioVenta - p.precioCompra) / p.precioVenta) * 100) : 0;
+  const todos = await listarProductos(tenant.id);
+  const porId = new Map(todos.map((x) => [x.id, x]));
+  const preparado = esPreparado(p);
+  const insumo = p.tipo === "insumo";
+  const costo = preparado ? costoReceta(p, porId) : p.precioCompra;
+  const margen = p.precioVenta > 0 ? Math.round(((p.precioVenta - costo) / p.precioVenta) * 100) : 0;
   const u = etiquetaUnidad(p.unidad);
   const filas: [string, string][] = [
+    ["Tipo", insumo ? "Insumo" : preparado ? "Preparado (con receta)" : "Producto"],
     ["Código", p.codigo || "—"],
-    ["Se vende por", p.unidad === "kg" ? "Peso (kg)" : "Unidad"],
-    ["Precio de compra", soles(p.precioCompra)],
-    ["Precio de venta", soles(p.precioVenta)],
-    ["Margen", `${margen} %`],
-    ["Stock actual", `${cantidad(p.stock)} ${u}`],
-    ["Stock mínimo", `${cantidad(p.stockMinimo)} ${u}`],
+    [insumo ? "Se mide en" : "Se vende por", p.unidad === "kg" ? "Peso (kg)" : "Unidad"],
+    [preparado ? "Costo según insumos" : "Costo de compra", soles(costo)],
+    ...(insumo ? [] : ([["Precio de venta", soles(p.precioVenta)], ["Margen", `${margen} %`]] as [string, string][])),
+    ...(preparado
+      ? []
+      : ([
+          ["Stock actual", `${cantidad(p.stock)} ${u}`],
+          ["Stock mínimo", `${cantidad(p.stockMinimo)} ${u}`],
+        ] as [string, string][])),
+    ...(p.compraPresentacion ? ([["Se compra en", `${p.compraPresentacion} (rinde ${cantidad(p.compraRinde)} ${u})`]] as [string, string][]) : []),
     ["Proveedor", p.proveedor || "—"],
   ];
 
@@ -56,6 +66,25 @@ export default async function ProductoPage({ params }: { params: Promise<{ id: s
             </div>
           ))}
         </dl>
+
+        {preparado && (
+          <section>
+            <h2 className="mb-2 text-sm font-semibold">Receta (por unidad vendida)</h2>
+            <ul className="divide-y divide-neutral-100 rounded-xl border border-neutral-100 text-sm">
+              {p.receta.map((l) => {
+                const ins = porId.get(l.insumoId);
+                return (
+                  <li key={l.insumoId} className="flex justify-between gap-3 px-3 py-2">
+                    <span>{ins?.nombre ?? "Insumo eliminado"}</span>
+                    <span className="tabular-nums text-neutral-600">
+                      {cantidad(l.cantidad)} {ins ? etiquetaUnidad(ins.unidad) : ""}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
 
         <Link href={`/inventario/${p.id}/editar`} className={claseBotonAccion}>
           Editar producto

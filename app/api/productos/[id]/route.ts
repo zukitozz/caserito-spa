@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { tenantActual } from "@/lib/auth/session";
-import { actualizarProducto, productoSchema } from "@/lib/catalogo/repo";
+import { actualizarProducto, productoSchema, validarProducto } from "@/lib/catalogo/repo";
 
 /** `stock` solo viene cuando el usuario lo ajustó a mano; si no, no se toca. */
 const body = productoSchema.extend({ stock: z.number().min(0).max(1_000_000).optional() });
@@ -20,6 +20,8 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/productos/[id]">
   if (!parsed.success) return NextResponse.json({ error: "Datos inválidos" }, { status: 422 });
 
   const { stock, ...datos } = parsed.data;
+  const invalido = validarProducto(datos);
+  if (invalido) return NextResponse.json({ error: invalido }, { status: 422 });
   const ok = await actualizarProducto(tenant.id, id, datos, stock);
   if (!ok) return NextResponse.json({ error: "Producto no encontrado" }, { status: 404 });
   return NextResponse.json({ ok: true });

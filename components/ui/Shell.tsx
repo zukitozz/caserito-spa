@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { BandejaEsperas } from "@/components/esperas/BandejaEsperas";
 import { usePathname, useRouter } from "next/navigation";
 import { useSyncExternalStore, type ReactNode } from "react";
 import {
@@ -13,14 +14,21 @@ import {
   IconoSalir,
   IconoSumar,
   IconoVenta,
+  IconoCompras,
+  IconoTurnos,
 } from "./Iconos";
 
-export type Seccion = "inicio" | "venta" | "inventario" | "alertas" | "reportes" | "mas";
+export type Seccion = "inicio" | "venta" | "inventario" | "compras" | "turnos" | "alertas" | "reportes" | "mas";
+
+/** En la barra inferior del móvil solo caben estas; el resto va en "Más" */
+const EN_BARRA_MOVIL: Seccion[] = ["inicio", "venta", "inventario", "reportes"];
 
 const ITEMS: Record<Seccion, { href: string; etiqueta: string; icono: ReactNode }> = {
   inicio: { href: "/inicio", etiqueta: "Inicio", icono: <IconoInicio /> },
   venta: { href: "/venta", etiqueta: "Venta", icono: <IconoVenta /> },
   inventario: { href: "/inventario", etiqueta: "Inventario", icono: <IconoInventario /> },
+  compras: { href: "/compras", etiqueta: "Compras", icono: <IconoCompras /> },
+  turnos: { href: "/turnos", etiqueta: "Turnos", icono: <IconoTurnos /> },
   alertas: { href: "/alertas", etiqueta: "Alertas", icono: <IconoAlertas /> },
   reportes: { href: "/reportes", etiqueta: "Reportes", icono: <IconoReportes /> },
   mas: { href: "/mas", etiqueta: "Más", icono: <IconoMas /> },
@@ -47,6 +55,7 @@ export function Shell({
   ruc,
   secciones,
   alertas,
+  yape = false,
   children,
 }: {
   nombre: string;
@@ -55,6 +64,8 @@ export function Shell({
   secciones: Seccion[];
   /** Cantidad de productos con stock bajo; null si el negocio no usa alertas */
   alertas: number | null;
+  /** El negocio cobra Yape con PayHub: se muestra la bandeja de cobros en espera */
+  yape?: boolean;
   children: ReactNode;
 }) {
   const path = usePathname();
@@ -63,7 +74,7 @@ export function Shell({
   const oculto = useSyncExternalStore(suscribir, leerOculto, () => false);
   const inicial = nombre.trim().charAt(0).toUpperCase() || "C";
   // Barra inferior (móvil): sin Alertas, que vive en la campana de la cabecera.
-  const movil: Seccion[] = [...secciones.filter((s) => s !== "alertas"), "mas"];
+  const movil: Seccion[] = [...secciones.filter((s) => EN_BARRA_MOVIL.includes(s)), "mas"];
 
   function alternarMenu() {
     try {
@@ -167,6 +178,7 @@ export function Shell({
         </button>
         <span className="lg:hidden" />
         <div className="flex items-center gap-3">
+          {yape && <BandejaEsperas negocio={{ nombre, ruc }} />}
           {alertas !== null && alertas > 0 && (
             <Link href="/alertas" className="rounded-full bg-red-50 px-3 py-1 text-xs font-semibold text-red-700">
               ▲ {alertas} con stock bajo
@@ -180,6 +192,11 @@ export function Shell({
       {/* Cabecera móvil */}
       <header className="no-print sticky top-0 z-20 flex items-center justify-between bg-brand px-4 py-3 text-brand-fg md:hidden">
         <span className="font-semibold">{nombre}</span>
+        {yape && (
+          <span className="ml-auto mr-3">
+            <BandejaEsperas negocio={{ nombre, ruc }} />
+          </span>
+        )}
         {alertas !== null && (
           <Link
             href="/alertas"

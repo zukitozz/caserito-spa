@@ -23,6 +23,8 @@ export const config = {
     "/alertas/:path*",
     "/reportes/:path*",
     "/mas/:path*",
+    "/compras/:path*",
+    "/turnos/:path*",
     "/login",
   ],
 };

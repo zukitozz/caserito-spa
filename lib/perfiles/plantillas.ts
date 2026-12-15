@@ -24,6 +24,6 @@ export const plantillas: Record<string, Perfil> = {
       { tipo: "cliente" },
       { tipo: "voucher" },
     ],
-    modulos: ["resumen", "reportes", "inventario", "alertas"],
+    modulos: ["resumen", "reportes", "inventario", "alertas", "compras", "turnos"],
   }),
 };

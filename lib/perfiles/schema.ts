@@ -18,7 +18,7 @@ export const pasoSchema = z.discriminatedUnion("tipo", [
 export type Paso = z.infer<typeof pasoSchema>;
 
 /** Secciones de la app que el perfil habilita (la venta siempre está) */
-export const moduloSchema = z.enum(["resumen", "reportes", "inventario", "alertas"]);
+export const moduloSchema = z.enum(["resumen", "reportes", "inventario", "alertas", "compras", "turnos"]);
 export type Modulo = z.infer<typeof moduloSchema>;
 
 export const perfilSchema = z.object({

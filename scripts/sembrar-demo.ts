@@ -34,9 +34,6 @@ const LICORERIA: Ej[] = [
 ];
 
 const CAFETERIA: Ej[] = [
-  ["CAF001", "Café americano 12oz", "Cafés", 1.8, 6, 10, 50],
-  ["CAF002", "Café latte 12oz", "Cafés", 2.6, 9, 10, 50],
-  ["CAF003", "Capuchino 12oz", "Cafés", 2.7, 9.5, 10, 40],
   ["CAF004", "Chocolate caliente 12oz", "Cafés", 2.4, 8.5, 10, 8],
   ["FRI001", "Frappé de moka 16oz", "Bebidas frías", 4.2, 13, 8, 30],
   ["FRI002", "Limonada frozen 16oz", "Bebidas frías", 2, 8, 8, 30],
@@ -56,15 +53,43 @@ const CAFETERIA: Ej[] = [
   ["SNK003", "Maní salado 100g", "Snacks", 2.2, 3.5, 10, 20],
 ];
 
+/** Insumo: [código, nombre, presentación de compra, unidades por presentación, costo por presentación, mínimo, stock] (en unidades base) */
+type Ins = [codigo: string, nombre: string, presentacion: string, rinde: number, costoPresentacion: number, minimo: number, stock: number];
+const INSUMOS_CAFETERIA: Ins[] = [
+  ["INS001", "Helado de vainilla (bola)", "cubeta", 40, 36, 20, 80],
+  ["INS002", "Helado de chocolate (bola)", "cubeta", 40, 38, 20, 64],
+  ["INS003", "Helado de fresa (bola)", "cubeta", 40, 36, 20, 18],
+  ["INS004", "Plátano", "mano", 8, 4, 10, 30],
+  ["INS005", "Cono de barquillo", "caja", 100, 30, 40, 150],
+  ["INS006", "Salsa de chocolate (porción)", "botella", 30, 18, 10, 45],
+  ["INS007", "Crema chantilly (porción)", "bote", 25, 17.5, 10, 8],
+  ["INS008", "Café molido (porción)", "bolsa 1 kg", 55, 19, 15, 60],
+  ["INS009", "Leche (taza)", "caja 1 L", 5, 4.5, 10, 40],
+  ["INS010", "Vaso descartable 12oz", "paquete", 50, 12.5, 30, 120],
+];
+
+/** Preparado: [código, nombre, categoría, precio, receta [código de insumo, cantidad][]] */
+type Prep = [codigo: string, nombre: string, categoria: string, precio: number, receta: [string, number][]];
+const PREPARADOS_CAFETERIA: Prep[] = [
+  ["HEL001", "Helado en cono (1 bola)", "Helados", 6, [["INS005", 1], ["INS001", 1]]],
+  ["HEL002", "Helado en cono doble", "Helados", 9, [["INS005", 1], ["INS001", 1], ["INS002", 1]]],
+  ["HEL003", "Banana split", "Helados", 16, [["INS004", 1], ["INS001", 1], ["INS002", 1], ["INS003", 1], ["INS006", 1], ["INS007", 1]]],
+  ["CAF001", "Café americano 12oz", "Cafés", 6, [["INS008", 1], ["INS010", 1]]],
+  ["CAF002", "Café latte 12oz", "Cafés", 9, [["INS008", 1], ["INS009", 1], ["INS010", 1]]],
+  ["CAF003", "Capuchino 12oz", "Cafés", 9.5, [["INS008", 1], ["INS009", 1], ["INS010", 1]]],
+];
+
 const RUBROS: Record<string, { items: Ej[]; proveedor: string }> = {
   licoreria: { items: LICORERIA, proveedor: "Distribuidora La Cava" },
   cafeteria: { items: CAFETERIA, proveedor: "Distribuidora Riccos" },
 };
 
+const SIN_RECETA = { tipo: "producto" as const, receta: [], compraPresentacion: "", compraRinde: 1 };
+
 /** Borra todo lo que cuelga del negocio salvo perfil, series y límites de login. */
 async function reiniciar(negocio: string) {
   let n = 0;
-  for (const pre of ["P#", "V#", "D#", "H#"]) {
+  for (const pre of ["P#", "V#", "D#", "H#", "C#", "S#", "TA"]) {
     let key: Record<string, unknown> | undefined;
     do {
       const r = await db().send(
@@ -102,8 +127,37 @@ async function main() {
   else if ((await listarProductos(negocio)).length) return console.log("El negocio ya tiene productos; usa --reiniciar para reemplazarlos.");
 
   for (const [codigo, nombre, categoria, precioCompra, precioVenta, stockMinimo, stock, unidad] of datosRubro.items) {
-    const datos: DatosProducto = { codigo, nombre, categoria, unidad: unidad ?? "unid", precioCompra, precioVenta, stockMinimo, proveedor: datosRubro.proveedor, activo: true };
+    const datos: DatosProducto = { codigo, nombre, categoria, unidad: unidad ?? "unid", precioCompra, precioVenta, stockMinimo, proveedor: datosRubro.proveedor, activo: true, ...SIN_RECETA };
     await crearProducto(negocio, datos, stock);
+  }
+
+  if (rubro === "cafeteria") {
+    const ids = new Map<string, string>();
+    const costos = new Map<string, number>();
+    for (const [codigo, nombre, presentacion, rinde, costoPres, stockMinimo, stock] of INSUMOS_CAFETERIA) {
+      const costo = Math.round((costoPres / rinde) * 10000) / 10000;
+      const p = await crearProducto(
+        negocio,
+        {
+          codigo, nombre, categoria: "Insumos", unidad: "unid", precioCompra: costo, precioVenta: 0, stockMinimo,
+          proveedor: datosRubro.proveedor, activo: true, tipo: "insumo", receta: [], compraPresentacion: presentacion, compraRinde: rinde,
+        },
+        stock,
+      );
+      ids.set(codigo, p.id);
+      costos.set(codigo, costo);
+    }
+    for (const [codigo, nombre, categoria, precioVenta, receta] of PREPARADOS_CAFETERIA) {
+      await crearProducto(
+        negocio,
+        {
+          codigo, nombre, categoria, unidad: "unid", precioCompra: 0, precioVenta, stockMinimo: 0, proveedor: "", activo: true,
+          tipo: "producto", receta: receta.map(([c, cantidad]) => ({ insumoId: ids.get(c)!, cantidad })), compraPresentacion: "", compraRinde: 1,
+        },
+        0,
+      );
+    }
+    console.log(`${INSUMOS_CAFETERIA.length} insumos y ${PREPARADOS_CAFETERIA.length} preparados con receta creados`);
   }
   console.log(`${datosRubro.items.length} productos de ${rubro} creados en "${negocio}"`);
 }

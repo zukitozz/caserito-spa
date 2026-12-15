@@ -5,11 +5,12 @@ import { documentoUnico, pasosEfectivos } from "@/lib/perfiles/motor";
 import type { Perfil, TipoDocumento } from "@/lib/perfiles/schema";
 import type { Producto } from "@/lib/catalogo/repo";
 import type { ItemVenta, Receptor } from "@/lib/venta/types";
-import type { MetodoPago } from "@/lib/ventas/tipos";
+import { PAGO_INICIAL, pagosDe, type EstadoPago } from "@/lib/ventas/tipos";
 import { TipoDocumentoStep } from "@/components/steps/TipoDocumentoStep";
 import { ClienteStep } from "@/components/steps/ClienteStep";
 import { MontoStep } from "@/components/steps/MontoStep";
-import { ProductosStep, type LineaCarrito } from "@/components/steps/ProductosStep";
+import { ProductosStep, totalCarrito, type LineaCarrito } from "@/components/steps/ProductosStep";
+import { EsperaStep } from "@/components/esperas/EsperaStep";
 import { VoucherStep } from "@/components/steps/VoucherStep";
 
 export type NegocioInfo = { nombre: string; ruc: string; qrPagoUrl: string | null };
@@ -18,11 +19,14 @@ export function FlujoVenta({
   perfil,
   negocio,
   productos,
+  yapeVerificado = false,
 }: {
   perfil: Perfil;
   negocio: NegocioInfo;
   /** Catálogo del negocio; vacío si el perfil no usa el paso "productos" */
   productos: Producto[];
+  /** El Yape se cobra con PayHub: la venta queda en espera hasta que se confirme el pago */
+  yapeVerificado?: boolean;
 }) {
   const pasos = pasosEfectivos(perfil);
   const [idx, setIdx] = useState(0);
@@ -30,7 +34,7 @@ export function FlujoVenta({
   const [receptor, setReceptor] = useState<Receptor | null>(null);
   const [monto, setMonto] = useState(0);
   const [carrito, setCarrito] = useState<LineaCarrito[]>([]);
-  const [metodo, setMetodo] = useState<MetodoPago>("efectivo");
+  const [pago, setPago] = useState<EstadoPago>(PAGO_INICIAL);
 
   const paso = pasos[idx];
   const siguiente = () => setIdx((i) => Math.min(i + 1, pasos.length - 1));
@@ -41,7 +45,7 @@ export function FlujoVenta({
     setReceptor(null);
     setMonto(0);
     setCarrito([]);
-    setMetodo("efectivo");
+    setPago(PAGO_INICIAL);
   };
 
   // Líneas a emitir: el carrito (catálogo) o un único concepto por el monto libre.
@@ -89,23 +93,32 @@ export function FlujoVenta({
           productos={productos}
           carrito={carrito}
           onCarrito={setCarrito}
-          metodo={metodo}
-          onMetodo={setMetodo}
+          pago={pago}
+          onPago={setPago}
+          yapeVerificado={yapeVerificado}
           onContinuar={siguiente}
           onAtras={idx > 0 ? atras : undefined}
         />
       );
-    case "voucher":
+    case "voucher": {
+      const pagosVenta = pasos.some((p) => p.tipo === "productos") ? pagosDe(pago, totalCarrito(carrito)) : undefined;
+      // Con Yape verificado, la venta queda en espera hasta que PayHub confirme el pago
+      if (yapeVerificado && pagosVenta?.some((p) => p.metodo === "yape")) {
+        return (
+          <EsperaStep documento={documento!} receptor={receptor} items={items} pagos={pagosVenta} onNuevaVenta={reiniciar} onAtras={atras} />
+        );
+      }
       return (
         <VoucherStep
           documento={documento!}
           receptor={receptor}
           items={items}
-          metodoPago={pasos.some((p) => p.tipo === "productos") ? metodo : undefined}
+          pagos={pagosVenta}
           negocio={negocio}
           onNuevaVenta={reiniciar}
           onAtras={atras}
         />
       );
+    }
   }
 }

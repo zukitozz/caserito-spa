@@ -4,17 +4,41 @@ import { PutCommand, QueryCommand, UpdateCommand } from "@aws-sdk/lib-dynamodb";
 import { z } from "zod";
 import { claveTenant, db, nombreTabla, usaDynamo } from "@/lib/db/client";
 
+const idProducto = z.string().regex(/^[0-9a-f]{8}$/);
+
+/** Insumo que consume UNA unidad vendida de un producto preparado (p. ej. banana split = 1 plátano + 3 bolas) */
+export const lineaRecetaSchema = z.object({
+  insumoId: idProducto,
+  cantidad: z.number().positive().max(100_000),
+});
+export type LineaReceta = z.infer<typeof lineaRecetaSchema>;
+
 export const productoSchema = z.object({
   codigo: z.string().trim().max(30).default(""),
   nombre: z.string().trim().min(1).max(100),
   categoria: z.string().trim().min(1).max(40),
   unidad: z.enum(["unid", "kg"]),
   precioCompra: z.number().min(0).max(1_000_000),
-  precioVenta: z.number().positive().max(1_000_000),
+  /** Los insumos no se venden: su precio de venta es 0 */
+  precioVenta: z.number().min(0).max(1_000_000),
   stockMinimo: z.number().min(0).max(1_000_000),
   proveedor: z.string().trim().max(80).default(""),
   activo: z.boolean().default(true),
+  /** "insumo" = materia prima que solo se compra y se consume en recetas; no aparece en la venta */
+  tipo: z.enum(["producto", "insumo"]).default("producto"),
+  /** Si tiene receta, vender una unidad descuenta estos insumos (y no el stock propio) */
+  receta: z.array(lineaRecetaSchema).max(20).default([]),
+  /** Cómo se compra (cubeta, caja, saco…) y cuántas unidades base rinde cada una */
+  compraPresentacion: z.string().trim().max(30).default(""),
+  compraRinde: z.number().positive().max(1_000_000).default(1),
 });
+
+/** null si es válido; si no, el mensaje de error */
+export function validarProducto(d: DatosProducto): string | null {
+  if (d.tipo === "producto" && !(d.precioVenta > 0)) return "El precio de venta debe ser mayor a 0";
+  if (d.tipo === "insumo" && d.receta.length) return "Un insumo no puede tener receta";
+  return null;
+}
 export type DatosProducto = z.infer<typeof productoSchema>;
 export type Producto = DatosProducto & { id: string; stock: number };
 
@@ -36,6 +60,10 @@ const aProducto = (i: Record<string, unknown>): Producto => ({
   stockMinimo: (i.stockMinimo as number) ?? 0,
   proveedor: (i.proveedor as string) ?? "",
   activo: i.activo !== false,
+  tipo: i.tipo === "insumo" ? "insumo" : "producto",
+  receta: (i.receta as LineaReceta[] | undefined) ?? [],
+  compraPresentacion: (i.compraPresentacion as string) ?? "",
+  compraRinde: (i.compraRinde as number) ?? 1,
 });
 
 /** Todos los productos del negocio, por nombre. Una consulta por petición (cache de React). */
@@ -103,4 +131,11 @@ export async function actualizarProducto(
   }
 }
 
-export const stockBajo = (p: Producto) => p.activo && p.stock <= p.stockMinimo;
+/** Preparado: se arma con insumos, no lleva stock propio */
+export const esPreparado = (p: Producto) => p.tipo === "producto" && p.receta.length > 0;
+export const stockBajo = (p: Producto) => p.activo && !esPreparado(p) && p.stock <= p.stockMinimo;
+
+/** Costo de una unidad preparada según el último costo de cada insumo */
+export function costoReceta(p: Producto, catalogo: Map<string, Producto>): number {
+  return Math.round(p.receta.reduce((a, l) => a + l.cantidad * (catalogo.get(l.insumoId)?.precioCompra ?? 0), 0) * 10000) / 10000;
+}

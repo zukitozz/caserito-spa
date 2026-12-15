@@ -10,10 +10,12 @@ import {
 } from "@/lib/facturacion/client";
 import { clasificarEstado, type ComprobanteResponse, type ConsultaResponse } from "@/lib/facturacion/types";
 import { formatearNumeracion, siguienteCorrelativo } from "@/lib/correlativo";
-import { tipoDocumentoSchema } from "@/lib/perfiles/schema";
-import { listarProductos } from "@/lib/catalogo/repo";
+import { costoReceta, esPreparado, listarProductos } from "@/lib/catalogo/repo";
+import { turnoActivo } from "@/lib/turnos/repo";
 import { registrarVenta, type LineaRegistrada } from "@/lib/ventas/repo";
-import { METODOS_PAGO } from "@/lib/ventas/tipos";
+import { obtenerEspera, marcarEmitida } from "@/lib/esperas/repo";
+import { ventaSchema } from "@/lib/ventas/schema";
+import type { PagoVenta } from "@/lib/ventas/tipos";
 import { CLIENTE_VARIOS, type ItemVenta, type ResultadoEmision } from "@/lib/venta/types";
 
 // El POST a facturador-api puede tardar más de 10 s; en Vercel Hobby el tope es 60 s.
@@ -22,31 +24,9 @@ export const maxDuration = 90;
 const LIMITE_BOLETA_ANONIMA = 700;
 const PLAZO_SUNAT_MS = 3 * 24 * 60 * 60 * 1000;
 
-const body = z.object({
-  documento: tipoDocumentoSchema,
-  receptor: z
-    .object({
-      tipoDocumento: z.enum(["0", "1", "6"]),
-      numeroDocumento: z.string().min(1).max(15),
-      razonSocial: z.string().min(1).max(200),
-    })
-    .nullable(),
-  items: z
-    .array(
-      z.object({
-        descripcion: z.string().min(1).max(200),
-        cantidad: z.number().positive().max(100_000),
-        precioUnitario: z.number().positive(),
-        /** Producto del catálogo: el servidor usa SU nombre y precio, no los del cliente */
-        productoId: z.string().regex(/^[0-9a-f]{8}$/).optional(),
-      }),
-    )
-    .min(1)
-    .max(50),
-  metodoPago: z.enum(METODOS_PAGO).optional(),
-  /** Para reintentar: el MISMO número y la misma fecha del primer intento */
-  numeracion: z.string().regex(/^[A-Z0-9]{4}-\d{1,8}$/).optional(),
-  fechaEmision: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/).optional(),
+const body = ventaSchema.extend({
+  /** Venta cuyo cobro Yape ya se confirmó: los datos salen de la espera guardada, no de este cuerpo */
+  esperaId: z.string().regex(/^[0-9a-f]{8}$/).optional(),
 });
 
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -57,21 +37,50 @@ export async function POST(req: Request) {
 
   const parsed = body.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return NextResponse.json({ error: "Datos inválidos" }, { status: 422 });
-  const { documento } = parsed.data;
+  let datos = parsed.data;
+  if (datos.esperaId) {
+    const espera = await obtenerEspera(tenant.id, datos.esperaId);
+    const reintento = espera?.estado === "emitida" && espera.numeracion === datos.numeracion;
+    if (!espera || (espera.estado !== "confirmada" && !reintento)) {
+      return NextResponse.json({ error: "El cobro de esta venta no está confirmado" }, { status: 409 });
+    }
+    // Se emite lo que se guardó al crear el cobro, no lo que diga el navegador
+    datos = { ...datos, ...espera.venta, metodoPago: undefined };
+  }
+  const { documento } = datos;
 
   if (!tenant.perfil.documentos.includes(documento)) {
     return NextResponse.json({ error: "Documento no habilitado para este negocio" }, { status: 403 });
   }
 
+  // Con turnos habilitados no se vende sin un turno abierto.
+  const turno = tenant.perfil.modulos.includes("turnos") ? await turnoActivo(tenant.id) : null;
+  if (tenant.perfil.modulos.includes("turnos") && !turno) {
+    return NextResponse.json({ error: "No hay un turno abierto. Ábrelo en Turnos para vender." }, { status: 409 });
+  }
+
   // Líneas con producto del catálogo: nombre, precio, costo y categoría salen de la base, no del cliente.
   const lineas: LineaRegistrada[] = [];
   const conCatalogo = tenant.perfil.modulos.includes("inventario");
-  const hayIds = conCatalogo && parsed.data.items.some((i) => i.productoId);
+  const hayIds = conCatalogo && datos.items.some((i) => i.productoId);
   const catalogo = new Map((hayIds ? await listarProductos(tenant.id) : []).map((p) => [p.id, p]));
-  for (const it of parsed.data.items) {
+  for (const it of datos.items) {
     const p = conCatalogo && it.productoId ? catalogo.get(it.productoId) : undefined;
-    if (conCatalogo && it.productoId && (!p || !p.activo)) {
+    if (conCatalogo && it.productoId && (!p || !p.activo || p.tipo === "insumo")) {
       return NextResponse.json({ error: "Un producto del carrito ya no está disponible" }, { status: 422 });
+    }
+    if (p && esPreparado(p)) {
+      // Preparado: descuenta los insumos de su receta y su costo sale de ellos
+      lineas.push({
+        productoId: p.id,
+        nombre: p.nombre,
+        categoria: p.categoria,
+        cantidad: it.cantidad,
+        precioUnitario: p.precioVenta,
+        costoUnitario: costoReceta(p, catalogo),
+        consumos: p.receta.map((l) => ({ insumoId: l.insumoId, cantidad: Math.round(l.cantidad * it.cantidad * 10000) / 10000 })),
+      });
+      continue;
     }
     lineas.push(
       p
@@ -81,8 +90,17 @@ export async function POST(req: Request) {
   }
   const items: ItemVenta[] = lineas.map((l) => ({ descripcion: l.nombre, cantidad: l.cantidad, precioUnitario: l.precioUnitario }));
 
-  const receptor = parsed.data.receptor ?? CLIENTE_VARIOS;
+  const receptor = datos.receptor ?? CLIENTE_VARIOS;
   const total = r2(items.reduce((a, it) => a + it.cantidad * it.precioUnitario, 0));
+
+  let pagos: PagoVenta[] | undefined = datos.pagos;
+  if (pagos) {
+    if (Math.abs(r2(pagos.reduce((a, p) => a + p.monto, 0)) - total) > 0.009) {
+      return NextResponse.json({ error: "Los pagos no suman el total de la venta" }, { status: 422 });
+    }
+  } else if (datos.metodoPago) {
+    pagos = [{ metodo: datos.metodoPago, monto: total }];
+  }
 
   if (documento === "factura" && !(receptor.tipoDocumento === "6" && /^\d{11}$/.test(receptor.numeroDocumento))) {
     return NextResponse.json({ error: "La factura requiere un RUC válido" }, { status: 422 });
@@ -96,7 +114,7 @@ export async function POST(req: Request) {
 
   // Fecha de la venta: la del dispositivo (Lima) si viene; se acota para no aceptar fechas absurdas.
   const ahora = new Date();
-  const fecha = parsed.data.fechaEmision ?? fechaLima(ahora);
+  const fecha = datos.fechaEmision ?? fechaLima(ahora);
   if (documento !== "nota_despacho") {
     const t = Date.parse(`${fecha}-05:00`);
     if (t > ahora.getTime() + 5 * 60_000) {
@@ -111,7 +129,7 @@ export async function POST(req: Request) {
   }
 
   const serie = tenant.series[documento];
-  let numeracion = parsed.data.numeracion;
+  let numeracion = datos.numeracion;
   if (numeracion && !numeracion.startsWith(`${serie}-`)) {
     return NextResponse.json({ error: "Numeración no corresponde a la serie del negocio" }, { status: 422 });
   }
@@ -138,10 +156,12 @@ export async function POST(req: Request) {
         documento,
         fecha,
         total,
-        metodoPago: parsed.data.metodoPago,
+        metodoPago: pagos?.length === 1 ? pagos[0].metodo : undefined,
+        pagos,
         receptor,
         items: lineas,
         estado,
+        turnoId: turno?.id ?? null,
       });
     } catch (e) {
       console.error(`No se pudo registrar la venta ${numeracion} de ${tenant.id}`, e);
@@ -151,6 +171,7 @@ export async function POST(req: Request) {
   // La nota de despacho es un documento interno: no se envía a facturador-api.
   if (documento === "nota_despacho") {
     await registrar(null);
+    if (datos.esperaId) await marcarEmitida(tenant.id, datos.esperaId, numeracion);
     return NextResponse.json(resultado, { status: 201 });
   }
 
@@ -209,6 +230,7 @@ export async function POST(req: Request) {
 
   // TODO: guardar `r.xml` (S3) para consulta y conciliación.
   await registrar(r.estado);
+  if (datos.esperaId) await marcarEmitida(tenant.id, datos.esperaId, numeracion);
   return NextResponse.json(
     { ...resultado, estado: r.estado, aviso, qr },
     { status: 201 },

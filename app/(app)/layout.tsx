@@ -1,6 +1,7 @@
 import type { Viewport } from "next";
 import { tenantRequerido } from "@/lib/auth/session";
 import { listarProductos, stockBajo } from "@/lib/catalogo/repo";
+import { payhubActivo } from "@/lib/payhub/client";
 import { estiloTema } from "@/lib/tema";
 import { Shell, type Seccion } from "@/components/ui/Shell";
 
@@ -17,6 +18,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ...(m.includes("resumen") ? (["inicio"] as const) : []),
     "venta",
     ...(m.includes("inventario") ? (["inventario"] as const) : []),
+    ...(m.includes("compras") ? (["compras"] as const) : []),
+    ...(m.includes("turnos") ? (["turnos"] as const) : []),
     ...(m.includes("alertas") ? (["alertas"] as const) : []),
     ...(m.includes("reportes") ? (["reportes"] as const) : []),
   ];
@@ -25,7 +28,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   return (
     <div style={estiloTema(tenant.marca)}>
-      <Shell nombre={tenant.nombre} ruc={tenant.ruc} secciones={secciones} alertas={alertas}>
+      <Shell nombre={tenant.nombre} ruc={tenant.ruc} secciones={secciones} alertas={alertas} yape={payhubActivo()}>
         {children}
       </Shell>
     </div>
